@@ -2,24 +2,27 @@ import 'server-only';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { BetaAnalyticsDataClient } from '@google-analytics/data';
-import { ExternalAccountClient } from 'google-auth-library';
+import { IdentityPoolClient } from 'google-auth-library';
 import { getVercelOidcToken } from '@vercel/oidc';
 import { resolveAnalyticsAuth, type AnalyticsAuth } from './analytics-auth';
 import type { Period } from './period';
+
+const ANALYTICS_SCOPE = 'https://www.googleapis.com/auth/analytics.readonly';
 
 function createClient(auth: Exclude<AnalyticsAuth, { kind: 'missing' }>) {
   if (auth.kind === 'json') return new BetaAnalyticsDataClient({ credentials: auth.credentials, fallback: true });
   if (auth.kind === 'file') return new BetaAnalyticsDataClient({ keyFilename: auth.path, fallback: true });
   // Vercel firma un token OIDC por solicitud; Google lo canjea por un acceso temporal de la cuenta de servicio.
-  const authClient = ExternalAccountClient.fromJSON({
+  // La Data API rechaza el alcance por defecto (cloud-platform): pedir solo lectura de Analytics.
+  const authClient = new IdentityPoolClient({
     type: 'external_account',
     audience: auth.audience,
     subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
     token_url: 'https://sts.googleapis.com/v1/token',
     service_account_impersonation_url: `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${auth.serviceAccount}:generateAccessToken`,
     subject_token_supplier: { getSubjectToken: () => getVercelOidcToken() },
+    scopes: [ANALYTICS_SCOPE],
   });
-  if (!authClient) throw new Error('Configuración de federación inválida');
   return new BetaAnalyticsDataClient({ authClient, fallback: true });
 }
 
